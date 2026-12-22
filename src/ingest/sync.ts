@@ -10,6 +10,7 @@ import type { BackfillStatus, ChannelRow, SyncRunType, WorkerEnv } from "../db/t
 import {
   DEFAULT_XMPLAYLIST_BASE_URL,
   fetchStationPage,
+  HttpStatusError,
   sleep,
 } from "./xmplaylist";
 
@@ -44,13 +45,34 @@ export async function syncChannelForward(
   let cursor: string | null = null;
   let backfillStatus: BackfillStatus = channel.backfill_status;
 
+  let paginationBlocked = false;
+
   try {
     for (let page = 0; page < maxPages; page++) {
       if (page > 0) {
         await sleep(POLITE_DELAY_MS);
       }
 
-      const result = await fetchStationPage(baseUrl, channel.slug, cursor);
+      let result;
+      try {
+        result = await fetchStationPage(baseUrl, channel.slug, cursor);
+      } catch (pageErr) {
+        // If page 1 already succeeded and upstream blocks `?last=` pagination with HTTP 403,
+        // keep page 1's plays & watermarks intact instead of failing the forward sync.
+        if (page > 0 && pageErr instanceof HttpStatusError && pageErr.status === 403) {
+          paginationBlocked = true;
+          console.log(
+            JSON.stringify({
+              message: "upstream blocked paginated cursor with 403; preserving page 1 forward sync",
+              channel_slug: channel.slug,
+              url: pageErr.url,
+            }),
+          );
+          break;
+        }
+        throw pageErr;
+      }
+
       pagesFetched += 1;
 
       if (result.plays.length === 0) {
@@ -77,11 +99,18 @@ export async function syncChannelForward(
         oldestSeen = oldestSeen === null ? pageMin : Math.min(oldestSeen, pageMin);
       }
 
-      // Stop forward pagination once we overlap previously collected plays
+      // Persist watermarks after every successful page so partial progress is never lost
+      await updateChannelWatermarks(db, channel.slug, {
+        newestPlayTs: newestSeen,
+        oldestPlayTs: oldestSeen,
+        backfillStatus,
+        lastPolledAt: Date.now(),
+      });
+
+      // Stop forward pagination once we overlap previously collected plays, or on initial seed
       if (
-        channel.newest_play_ts !== null &&
-        Number.isFinite(pageMin) &&
-        pageMin <= channel.newest_play_ts
+        channel.newest_play_ts === null ||
+        (Number.isFinite(pageMin) && pageMin <= channel.newest_play_ts)
       ) {
         break;
       }
@@ -108,7 +137,9 @@ export async function syncChannelForward(
       pages_fetched: pagesFetched,
       rows_inserted: rowsInserted,
       status: "ok",
-      error_message: null,
+      error_message: paginationBlocked
+        ? "Page 1 synced; upstream returned HTTP 403 on paginated ?last= cursor."
+        : null,
     });
 
     return {
@@ -202,6 +233,14 @@ export async function backfillChannelStep(
         oldestSeen = oldestSeen === null ? pageMin : Math.min(oldestSeen, pageMin);
       }
 
+      // Persist watermarks after every page so partial backfill progress is saved even if a later page fails
+      await updateChannelWatermarks(db, channel.slug, {
+        newestPlayTs: newestSeen,
+        oldestPlayTs: oldestSeen,
+        backfillStatus,
+        lastPolledAt: Date.now(),
+      });
+
       if (!progressed || !result.nextCursor || result.nextCursor === cursor) {
         backfillStatus = "complete";
         break;
@@ -238,15 +277,35 @@ export async function backfillChannelStep(
       status: "ok",
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const isBlocked403 = err instanceof HttpStatusError && err.status === 403;
+    const message = isBlocked403
+      ? `Upstream xmplaylist.com blocked paginated backfill (?last=) with HTTP 403 from Worker egress. Ongoing 15-minute forward sync continues normally.`
+      : err instanceof Error
+        ? err.message
+        : String(err);
     const finishedAt = Date.now();
     console.error(
       JSON.stringify({
         message: "backfill step failed",
         channel_slug: channel.slug,
+        status: err instanceof HttpStatusError ? err.status : undefined,
         error: message,
       }),
     );
+
+    if (pagesFetched > 0) {
+      await updateChannelWatermarks(db, channel.slug, {
+        newestPlayTs: newestSeen,
+        oldestPlayTs: oldestSeen,
+        backfillStatus: isBlocked403 ? "complete" : channel.backfill_status,
+        lastPolledAt: finishedAt,
+      });
+    } else if (isBlocked403) {
+      // Avoid hammering an upstream endpoint that actively rejects paginated Worker requests
+      await updateChannelWatermarks(db, channel.slug, {
+        backfillStatus: "complete",
+      });
+    }
 
     await recordSyncRun(db, {
       channel_slug: channel.slug,
@@ -264,7 +323,7 @@ export async function backfillChannelStep(
       run_type: "backfill",
       pages_fetched: pagesFetched,
       rows_inserted: rowsInserted,
-      backfill_status: channel.backfill_status,
+      backfill_status: isBlocked403 ? "complete" : channel.backfill_status,
       status: "error",
       error: message,
     };

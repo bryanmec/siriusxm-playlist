@@ -314,6 +314,20 @@ export function parseFeedCatalog(payload: unknown): ChannelCatalogEntry[] {
   return entries.sort((a, b) => a.display_name.localeCompare(b.display_name));
 }
 
+export class HttpStatusError extends Error {
+  status: number;
+  url: string;
+  retryable: boolean;
+
+  constructor(status: number, url: string, message?: string) {
+    super(message ?? `xmplaylist API returned HTTP ${status} for ${url}`);
+    this.name = "HttpStatusError";
+    this.status = status;
+    this.url = url;
+    this.retryable = status === 429 || status >= 500;
+  }
+}
+
 export async function fetchXmplaylistJson(
   url: string,
   options: FetchJsonOptions = {},
@@ -345,9 +359,9 @@ export async function fetchXmplaylistJson(
         return await response.json();
       }
 
-      const retryable = response.status === 429 || response.status >= 500;
-      if (!retryable || attempt === maxRetries) {
-        throw new Error(`xmplaylist API returned HTTP ${response.status} for ${url}`);
+      const httpErr = new HttpStatusError(response.status, url);
+      if (!httpErr.retryable || attempt === maxRetries) {
+        throw httpErr;
       }
 
       const retryAfterHeader = response.headers.get("Retry-After");
@@ -363,6 +377,9 @@ export async function fetchXmplaylistJson(
       await sleep(delayMs);
     } catch (err) {
       clearTimeout(timer);
+      if (err instanceof HttpStatusError && !err.retryable) {
+        throw err;
+      }
       lastError = err instanceof Error ? err : new Error(String(err));
       if (attempt === maxRetries) {
         throw lastError;

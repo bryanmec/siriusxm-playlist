@@ -7,6 +7,8 @@ import {
 } from "../src/db/queries";
 import {
   buildDedupeKey,
+  fetchXmplaylistJson,
+  HttpStatusError,
   parseFeedCatalog,
   parseStationPayload,
   parseTimestampMs,
@@ -137,6 +139,23 @@ describe("xmplaylist defensive parser", () => {
     expect(parsed.plays).toHaveLength(1);
     expect(parsed.plays[0]?.album_art_url).toBe("https://i.scdn.co/image/medium");
     expect(parsed.plays[0]?.spotify_uri).toBe("spotify:track:73WVkxADucgcm9tniaMTEH");
+  });
+  it("does not retry non-retryable HTTP 403 responses", async () => {
+    let attempts = 0;
+    const mockFetch = (async () => {
+      attempts += 1;
+      return new Response("Forbidden", { status: 403 });
+    }) as typeof fetch;
+
+    await expect(
+      fetchXmplaylistJson("https://xmplaylist.com/api/station/siriusxmu?last=123", {
+        fetchImpl: mockFetch,
+        maxRetries: 3,
+        baseDelayMs: 1,
+      }),
+    ).rejects.toBeInstanceOf(HttpStatusError);
+
+    expect(attempts).toBe(1);
   });
 });
 

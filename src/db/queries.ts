@@ -798,7 +798,10 @@ export async function insertPlaysBatch(db: D1Database, plays: NewPlayInput[]): P
     );
     const results = await db.batch(batch);
     for (const res of results) {
-      inserted += Number(res.meta?.changes ?? 0);
+      // Each statement inserts at most 1 play row; FTS5 trigger writes also increment meta.changes
+      if (Number(res.meta?.changes ?? 0) > 0) {
+        inserted += 1;
+      }
     }
   }
 
