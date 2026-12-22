@@ -26,8 +26,7 @@ run_worker_first = ["/api/*", "/mcp", "/mcp/*", "/oauth/*", "/.well-known/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "xm-sync-db"
-# Replace with your real D1 UUID after running: npx wrangler d1 create xm-sync-db
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "22a070aa-b39d-461a-9f7e-1d2114bb760c"
 migrations_dir = "migrations"
 
 [triggers]
