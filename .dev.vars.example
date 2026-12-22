@@ -1,0 +1,17 @@
+# Copy this file to .dev.vars for local development (never commit .dev.vars)
+
+# Optional token for local /api/* calls when Cloudflare Access is not active
+ADMIN_API_TOKEN=dev-admin-token-change-me
+
+# Required for MCP OAuth 2.0 + PKCE token signing (use a long random string, e.g. 64 hex chars)
+MCP_OAUTH_SECRET=dev-mcp-oauth-hmac-secret-replace-with-random-bytes
+
+# Single-user passphrase entered during the MCP OAuth consent flow
+MCP_OAUTH_PASSPHRASE=change-this-passphrase
+
+# Optional comma-separated list of additional allowed OAuth redirect URIs or prefixes
+# MCP_ALLOWED_REDIRECT_URIS=http://localhost:6274/oauth/callback
+
+# Production Cloudflare Access settings (leave blank locally to use ADMIN_API_TOKEN)
+# CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+# CF_ACCESS_AUD=your-cloudflare-access-application-aud-tag

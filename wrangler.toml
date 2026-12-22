@@ -1,0 +1,38 @@
+name = "xm-sync"
+main = "src/worker/index.ts"
+compatibility_date = "2026-12-17"
+compatibility_flags = ["nodejs_compat"]
+
+# Hard guardrail: cap Worker CPU time to prevent runaway loops or overages
+limits = { cpu_ms = 5000 }
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.05
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/mcp", "/mcp/*", "/oauth/*", "/.well-known/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "xm-sync-db"
+# Replace with your real D1 UUID after running: npx wrangler d1 create xm-sync-db
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+DEFAULT_TIMEZONE = "America/Chicago"
+XMPLAYLIST_BASE_URL = "https://xmplaylist.com"
