@@ -34,6 +34,7 @@ export function ChannelsManager({ channels, onRefresh }: ChannelsManagerProps) {
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [catalog, setCatalog] = useState<CatalogChannel[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogFilter, setCatalogFilter] = useState("");
 
   const active = channels.filter((c) => c.sync_enabled === 1);
   const archived = channels.filter((c) => c.sync_enabled === 0);
@@ -198,31 +199,60 @@ export function ChannelsManager({ channels, onRefresh }: ChannelsManagerProps) {
           </button>
         </form>
 
-        {catalog.length > 0 && (
-          <div className="mt-4 max-h-48 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950 p-2">
-            <div className="mb-1.5 px-2 text-[11px] font-medium text-zinc-500">
-              Click a station to prefill ({catalog.length} found):
+        {catalog.length > 0 && (() => {
+          const query = catalogFilter.trim().toLowerCase();
+          const filteredCatalog = query
+            ? catalog.filter(
+                (item) =>
+                  item.display_name.toLowerCase().includes(query) ||
+                  item.slug.toLowerCase().includes(query) ||
+                  String(item.channel_number ?? "").toLowerCase().includes(query) ||
+                  (item.genre ?? "").toLowerCase().includes(query),
+              )
+            : catalog;
+
+          return (
+            <div className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+              <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-[11px] font-medium text-zinc-400">
+                  Click a station to prefill ({filteredCatalog.length} of {catalog.length} channels):
+                </span>
+                <input
+                  type="text"
+                  value={catalogFilter}
+                  onChange={(e) => setCatalogFilter(e.target.value)}
+                  placeholder="Filter by name, channel #, slug, or genre..."
+                  className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 placeholder-zinc-500 focus:border-cyan-500 focus:outline-none sm:w-72"
+                />
+              </div>
+              <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                {filteredCatalog.map((item) => (
+                  <button
+                    key={item.slug}
+                    type="button"
+                    onClick={() => {
+                      setSlug(item.slug);
+                      setDisplayName(item.display_name);
+                    }}
+                    className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-300 transition hover:bg-zinc-800"
+                  >
+                    <span className="min-w-0 truncate font-medium text-zinc-100">
+                      {item.channel_number != null && (
+                        <span className="mr-1.5 font-mono text-[11px] text-cyan-400">
+                          Ch.{item.channel_number}
+                        </span>
+                      )}
+                      {item.display_name}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-zinc-500">
+                      {item.slug}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-3">
-              {catalog.map((item) => (
-                <button
-                  key={item.slug}
-                  type="button"
-                  onClick={() => {
-                    setSlug(item.slug);
-                    setDisplayName(item.display_name);
-                  }}
-                  className="flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-300 transition hover:bg-zinc-800"
-                >
-                  <span className="truncate font-medium">{item.display_name}</span>
-                  <span className="ml-2 shrink-0 font-mono text-[11px] text-zinc-500">
-                    {item.slug}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </section>
 
       {/* Active Channels */}

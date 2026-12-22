@@ -90,6 +90,14 @@ export function extractSpotifyInfo(rawItem: Record<string, unknown>): {
     isRecord(spotifyObj?.external_urls) ? spotifyObj.external_urls.spotify : undefined,
   ];
 
+  if (Array.isArray(rawItem.links)) {
+    for (const link of rawItem.links) {
+      if (isRecord(link) && link.site === "spotify" && typeof link.url === "string") {
+        candidateUrisOrUrls.push(link.url);
+      }
+    }
+  }
+
   if (!spotifyId) {
     for (const cand of candidateUrisOrUrls) {
       if (typeof cand !== "string") continue;
@@ -111,6 +119,9 @@ export function extractSpotifyInfo(rawItem: Record<string, unknown>): {
     rawItem.albumArtUrl,
     rawItem.cover,
     rawItem.image,
+    spotifyObj?.albumImageMedium,
+    spotifyObj?.albumImageLarge,
+    spotifyObj?.albumImageSmall,
     spotifyObj?.cover,
     spotifyObj?.album_art,
     spotifyObj?.image,
@@ -270,8 +281,9 @@ export function parseFeedCatalog(payload: unknown): ChannelCatalogEntry[] {
   for (const item of rawList) {
     if (!isRecord(item)) continue;
     const channelObj = isRecord(item.channel) ? item.channel : item;
+    // Never fall back to item.id (which is a UUID on both /api/station and /api/feed)
     const rawSlug =
-      channelObj.deeplink ?? channelObj.slug ?? channelObj.id ?? item.channel_slug;
+      channelObj.deeplink ?? channelObj.slug ?? item.channelId ?? item.channel_slug;
     if (typeof rawSlug !== "string") continue;
 
     const slug = rawSlug.trim().toLowerCase().replace(/^\/+/, "");
@@ -279,6 +291,13 @@ export function parseFeedCatalog(payload: unknown): ChannelCatalogEntry[] {
 
     const rawName = channelObj.name ?? channelObj.title ?? channelObj.display_name ?? slug;
     const displayName = typeof rawName === "string" && rawName.trim() ? rawName.trim() : slug;
+
+    const rawGenre =
+      typeof channelObj.genre === "string"
+        ? channelObj.genre
+        : Array.isArray(channelObj.genres) && typeof channelObj.genres[0] === "string"
+          ? channelObj.genres[0]
+          : null;
 
     seen.add(slug);
     entries.push({
@@ -288,7 +307,7 @@ export function parseFeedCatalog(payload: unknown): ChannelCatalogEntry[] {
         typeof channelObj.number === "number" || typeof channelObj.number === "string"
           ? channelObj.number
           : null,
-      genre: typeof channelObj.genre === "string" ? channelObj.genre : null,
+      genre: rawGenre,
     });
   }
 
@@ -376,6 +395,6 @@ export async function fetchChannelCatalog(
   options?: FetchJsonOptions,
 ): Promise<ChannelCatalogEntry[]> {
   const cleanBase = baseUrl.replace(/\/+$/, "");
-  const payload = await fetchXmplaylistJson(`${cleanBase}/api/feed`, options);
+  const payload = await fetchXmplaylistJson(`${cleanBase}/api/station`, options);
   return parseFeedCatalog(payload);
 }

@@ -77,17 +77,66 @@ describe("xmplaylist defensive parser", () => {
     expect(second?.spotify_uri).toBe("spotify:track:ABCDEFGHIJ1234567890ab");
   });
 
-  it("parses feed catalog entries defensively", () => {
+  it("parses live /api/station catalog entries with friendly names and ignores UUID id fields", () => {
     const entries = parseFeedCatalog({
       results: [
-        { channel: { deeplink: "siriusxmu", name: "SiriusXMU", number: 35 } },
-        { channel: { deeplink: "altnation", name: "Alt Nation", number: 36 } },
-        { channel: { deeplink: "siriusxmu", name: "Duplicate" } },
+        {
+          id: "194adbca-34d6-cb94-b153-3488ee563308",
+          name: "SiriusXM Hits 1",
+          number: "2",
+          deeplink: "siriusxmhits1",
+          genres: ["pop"],
+        },
+        {
+          id: "f49737db-bea3-0c13-9834-b879fb1894c4",
+          name: "SiriusXMU",
+          number: "35",
+          deeplink: "SiriusXMU",
+          genres: ["rock"],
+        },
+        {
+          // Entry with only a UUID id and no deeplink/slug must be skipped
+          id: "6bf17a78-4d94-b359-b7ec-549592478485",
+        },
       ],
     });
     expect(entries).toHaveLength(2);
-    expect(entries[0]?.slug).toBe("altnation");
-    expect(entries[1]?.slug).toBe("siriusxmu");
+    expect(entries[0]).toEqual({
+      slug: "siriusxmhits1",
+      display_name: "SiriusXM Hits 1",
+      channel_number: "2",
+      genre: "pop",
+    });
+    expect(entries[1]).toEqual({
+      slug: "siriusxmu",
+      display_name: "SiriusXMU",
+      channel_number: "35",
+      genre: "rock",
+    });
+  });
+
+  it("extracts albumImageMedium and Spotify links array from live station plays", () => {
+    const parsed = parseStationPayload("siriusxmu", {
+      results: [
+        {
+          id: "61b67e5f-d043-df6a-3651-ff9537f17f31",
+          timestamp: "2026-12-22T03:01:03.976Z",
+          track: { title: "Girl Problems", artists: ["Holidays in United States"] },
+          spotify: {
+            id: "73WVkxADucgcm9tniaMTEH",
+            albumImageSmall: "https://i.scdn.co/image/small",
+            albumImageMedium: "https://i.scdn.co/image/medium",
+            albumImageLarge: "https://i.scdn.co/image/large",
+          },
+          links: [
+            { site: "spotify", url: "https://open.spotify.com/track/73WVkxADucgcm9tniaMTEH" },
+          ],
+        },
+      ],
+    });
+    expect(parsed.plays).toHaveLength(1);
+    expect(parsed.plays[0]?.album_art_url).toBe("https://i.scdn.co/image/medium");
+    expect(parsed.plays[0]?.spotify_uri).toBe("spotify:track:73WVkxADucgcm9tniaMTEH");
   });
 });
 
