@@ -1,0 +1,122 @@
+name: Deploy to Cloudflare
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: xm-sync-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Build & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (Worker + Web)
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build frontend static assets
+        run: npm run build
+
+      - name: Verify local D1 migrations
+        env:
+          WRANGLER_HIDE_BANNER: "true"
+        run: npx wrangler d1 migrations apply xm-sync-db --local
+
+  deploy:
+    name: Deploy Worker & D1 Migrations
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_HIDE_BANNER: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate deployment prerequisites
+        shell: bash
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in GitHub Secrets."
+            exit 1
+          fi
+          if grep -q '00000000-0000-0000-0000-000000000000' wrangler.toml; then
+            echo "::error::wrangler.toml still has the placeholder D1 database_id. Create the D1 database and update wrangler.toml first."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend static assets
+        run: npm run build
+
+      - name: Apply remote D1 migrations
+        run: npx wrangler d1 migrations apply xm-sync-db --remote
+
+      - name: Deploy Worker & Static Assets
+        run: npx wrangler deploy
+
+      - name: Sync Worker runtime secrets (from GitHub Secrets)
+        shell: bash
+        env:
+          SECRET_MCP_OAUTH_SECRET: ${{ secrets.MCP_OAUTH_SECRET }}
+          SECRET_MCP_OAUTH_PASSPHRASE: ${{ secrets.MCP_OAUTH_PASSPHRASE }}
+          SECRET_MCP_ALLOWED_REDIRECT_URIS: ${{ secrets.MCP_ALLOWED_REDIRECT_URIS }}
+          SECRET_CF_ACCESS_TEAM_DOMAIN: ${{ secrets.CF_ACCESS_TEAM_DOMAIN }}
+          SECRET_CF_ACCESS_AUD: ${{ secrets.CF_ACCESS_AUD }}
+          SECRET_ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+        run: |
+          node -e '
+            const keys = [
+              "MCP_OAUTH_SECRET",
+              "MCP_OAUTH_PASSPHRASE",
+              "MCP_ALLOWED_REDIRECT_URIS",
+              "CF_ACCESS_TEAM_DOMAIN",
+              "CF_ACCESS_AUD",
+              "ADMIN_API_TOKEN",
+            ];
+            const payload = {};
+            for (const key of keys) {
+              const val = process.env["SECRET_" + key];
+              if (val && val.trim().length > 0) {
+                payload[key] = val.trim();
+              }
+            }
+            if (Object.keys(payload).length === 0) {
+              console.log("No runtime secrets configured in GitHub Secrets; skipping secret sync.");
+              process.exit(0);
+            }
+            const { execFileSync } = require("node:child_process");
+            execFileSync("npx", ["wrangler", "secret", "bulk"], {
+              input: JSON.stringify(payload),
+              stdio: ["pipe", "inherit", "inherit"],
+            });
+            console.log("Synced secrets:", Object.keys(payload).join(", "));
+          '
