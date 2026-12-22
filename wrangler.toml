@@ -3,6 +3,10 @@ main = "src/worker/index.ts"
 compatibility_date = "2026-12-17"
 compatibility_flags = ["nodejs_compat"]
 
+routes = [
+  { pattern = "xmplaylist.bmec.io", custom_domain = true }
+]
+
 # Hard guardrail: cap Worker CPU time to prevent runaway loops or overages
 limits = { cpu_ms = 5000 }
 
